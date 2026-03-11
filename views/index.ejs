@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Monumentos de Malaga</title>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/sweetalert2@11/dist/sweetalert2.min.css">
+  <link rel="stylesheet" href="/stylesheets/style.css">
+</head>
+<body>
+
+  <nav class="navbar navbar-dark bg-primary">
+    <div class="container-fluid">
+      <span class="navbar-brand mb-0 h1">Monumentos de Malaga</span>
+      <% if (logueado) { %>
+        <a href="/logout" class="btn btn-outline-light">Logout</a>
+      <% } else { %>
+        <button id="btnLogin" class="btn btn-outline-light">Login</button>
+      <% } %>
+    </div>
+  </nav>
+
+  <main class="container-fluid">
+    <div class="row contenido-principal">
+      <section class="col-md-8 p-0">
+        <div id="map"></div>
+      </section>
+      <aside class="col-md-4 p-0">
+        <div id="listado" class="listado-lateral list-group list-group-flush">
+          <p class="text-center text-muted mt-3">Cargando monumentos...</p>
+        </div>
+      </aside>
+    </div>
+  </main>
+
+  <footer class="fixed-bottom text-white text-center py-2 bg-primary">
+    Ejercicio de Cristopher Rosquel - 2DAW - Malaga
+  </footer>
+
+  <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+
+  <script>
+    const logueado = <%= logueado %>;
+
+    // Inicializar mapa 
+    const map = L.map('map').setView([36.7213, -4.4214], 14);
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 19,
+      attribution: '&copy; <a href="http://www.openstreetmap.org/copyright">OpenStreetMap</a>'
+    }).addTo(map);
+
+    // marcadores
+    const marcadores = {};
+
+    // Obtener favoritos de localStorage
+    const getFavoritos = () => {
+      const favs = localStorage.getItem('favoritos');
+      return favs ? JSON.parse(favs) : [];
+    };
+
+    // Guardar favoritos en localStorage
+    const setFavoritos = (favs) => {
+      localStorage.setItem('favoritos', JSON.stringify(favs));
+    };
+
+    const toggleFavorito = (id) => {
+      let favs = getFavoritos();
+      if (favs.includes(id)) {
+        favs = favs.filter(f => f !== id);
+      } else {
+        favs.push(id);
+      }
+      setFavoritos(favs);
+      return favs.includes(id);
+    };
+
+    // Mostrar info 
+    const mostrarInfo = (props) => {
+      Swal.fire({
+        title: props.NOMBRE,
+        html: `
+          <p><strong>Direccion:</strong> ${props.DIRECCION || 'No disponible'}</p>
+          <p>${props.DESCRIPCION || 'Sin descripcion disponible.'}</p>
+          ${props.TITULARIDAD ? `<p><strong>Titularidad:</strong> ${props.TITULARIDAD}</p>` : ''}
+          ${props.ACCESOPMR === 'Si' ? '<p><span class="badge bg-success">Accesible PMR</span></p>' : ''}
+        `,
+        icon: 'info',
+        confirmButtonText: 'OK',
+        confirmButtonColor: '#0d6efd',
+        width: '500px'
+      });
+    };
+
+    // Cargar monumentos
+    fetch('/api/monumentos')
+      .then(res => {
+        if (res.ok) return res.json();
+        throw new Error('Error al cargar datos');
+      })
+      .then(data => {
+        const listado = document.getElementById('listado');
+        listado.innerHTML = '';
+        const favoritos = getFavoritos();
+        data.features.forEach(feature => {
+          const props = feature.properties;
+          const coords = [feature.geometry.coordinates[1], feature.geometry.coordinates[0]];
+          const id = props.ID;
+          const marker = L.marker(coords)
+            .bindPopup(`<strong>${props.NOMBRE}</strong><br>${props.DIRECCION}`)
+            .addTo(map);
+          marker.on('click', () => {
+            map.flyTo(coords, 17);
+            mostrarInfo(props);
+          });
+          marcadores[id] = { marker, coords, props };
+
+          const item = document.createElement('div');
+          item.className = 'list-group-item list-group-item-action';
+          const esFavorito = favoritos.includes(id);
+          item.innerHTML = `
+            <div class="d-flex justify-content-between align-items-start">
+              <div class="flex-grow-1" role="button">
+                <h6 class="mb-1 fw-semibold small">${props.NOMBRE}</h6>
+                <small class="text-muted">${props.DIRECCION || ''}</small>
+              </div>
+              ${logueado ? `
+                <button class="btn btn-sm border-0 fs-5" data-id="${id}" title="Favorito">
+                  <span class="corazon">${esFavorito ? '&#x1F499;' : '&#x1F90D;'}</span>
+                </button>
+              ` : ''}
+            </div>
+          `;
+
+          item.querySelector('.flex-grow-1').addEventListener('click', () => {
+            map.flyTo(coords, 17);
+            mostrarInfo(props);
+          });
+
+          // Click en favorito
+          if (logueado) {
+            const btnFav = item.querySelector('[data-id]');
+            btnFav.addEventListener('click', (e) => {
+              e.stopPropagation();
+              const ahora = toggleFavorito(id);
+              btnFav.querySelector('.corazon').innerHTML = ahora ? '&#x1F499;' : '&#x1F90D;';
+            });
+          }
+
+          listado.appendChild(item);
+        });
+      })
+      .catch(err => {
+        console.error(err);
+        document.getElementById('listado').innerHTML = '<p class="text-danger text-center mt-3">Error al cargar los monumentos</p>';
+      });
+
+    // Login
+    const btnLogin = document.getElementById('btnLogin');
+    if (btnLogin) {
+      btnLogin.addEventListener('click', () => {
+        Swal.fire({
+          title: 'Iniciar Sesion',
+          html: `
+            <div class="mb-3 text-start">
+              <label for="swal-usuario" class="form-label">Usuario</label>
+              <input type="text" id="swal-usuario" class="form-control">
+            </div>
+            <div class="mb-3 text-start">
+              <label for="swal-contrasena" class="form-label">Contrasena</label>
+              <input type="password" id="swal-contrasena" class="form-control">
+            </div>
+          `,
+          confirmButtonText: 'Entrar',
+          showCancelButton: true,
+          cancelButtonText: 'Cancelar',
+          confirmButtonColor: '#0d6efd',
+          preConfirm: () => {
+            const usuario = document.getElementById('swal-usuario').value;
+            const contrasena = document.getElementById('swal-contrasena').value;
+            if (!usuario || !contrasena) {
+              Swal.showValidationMessage('Rellena ambos campos');
+              return false;
+            }
+            return fetch('/login', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ usuario, contrasena })
+            })
+            .then(res => res.json())
+            .then(data => {
+              if (!data.ok) {
+                Swal.showValidationMessage(data.mensaje);
+                return false;
+              }
+              return data;
+            });
+          }
+        }).then(result => {
+          if (result.isConfirmed && result.value) {
+            Swal.fire({
+              icon: 'success',
+              title: 'Bienvenido',
+              text: 'Has iniciado sesion correctamente',
+              timer: 1500,
+              showConfirmButton: false
+            }).then(() => {
+              window.location.reload();
+            });
+          }
+        });
+      });
+    }
+  </script>
+</body>
+</html>
